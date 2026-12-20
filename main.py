@@ -55,6 +55,7 @@ def scan(data, n):
     letters = []
     codes = []
     longs = []
+    pending = -1
     for a in range(0, n, CHUNK):
         end = min(a + CHUNK + AHEAD, n)
         buf = data[a - 1 : end] if a else b"\0" + data[:end]
@@ -71,22 +72,24 @@ def scan(data, n):
         codes.append(code_bytes.translate(None, b"\0"))
         letters.append((x & keep).to_bytes(m, "little")[1:stop].translate(None, b"\0"))
         i = code_bytes.find(b"\x80")
-        while i >= 0:
-            longs.append(a + i)
-            i = code_bytes.find(b"\x80", i + 1)
+        if i >= 0 or pending >= 0:
+            starts = flags.to_bytes(m, "little")
+            if pending >= 0:
+                # the first run start in this chunk ends a long run of an earlier one
+                j = starts.find(b"\x80", 1)
+                if 0 < j < stop:
+                    longs.append(a + j - 1 - pending)
+                    pending = -1
+            while i >= 0:
+                j = starts.find(b"\x80", i + 2)
+                if 0 < j < stop:
+                    longs.append(j - i - 1)
+                else:
+                    pending = a + i
+                i = code_bytes.find(b"\x80", i + 1)
+    if pending >= 0:
+        longs.append(n - pending)
     return b"".join(letters), b"".join(codes), longs
-
-
-def long_length(data, n, start):
-    """Length of the run that starts at start (15 letters or more)."""
-    c = data[start : start + 1]
-    k = 4096
-    while True:
-        seg = data[start : min(start + k, n)]
-        rest = len(seg.lstrip(c))
-        if rest or start + k >= n:
-            return len(seg) - rest
-        k *= 8
 
 
 def encode(data, n):
@@ -114,8 +117,8 @@ def encode(data, n):
     # counts of 10 or more are filled in after the fast path left 255 there
     values = list(map(texts.__getitem__, specials))
     i = specials.find(b"\x80")
-    for g in longs:
-        values[i] = b"%d" % long_length(data, n, g)
+    for length in longs:
+        values[i] = b"%d" % length
         i = specials.find(b"\x80", i + 1)
     parts = bytes(out).split(b"\xff")
     res = [b"\n"] * (2 * len(values) + 1)
