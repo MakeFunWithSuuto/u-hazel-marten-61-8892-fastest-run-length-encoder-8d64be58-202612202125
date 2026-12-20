@@ -2,7 +2,7 @@
 import os
 
 FROM = int.from_bytes
-CHUNK = 16384
+CHUNK = 8192
 AHEAD = 15
 # a run start (bit 0 of a lane) lands j-1 bits up in the lane j lanes below
 MUL = sum(1 << (8 * (7 - j) + j - 1) for j in range(1, 8))
@@ -45,38 +45,34 @@ def has_pair(data, n):
 
 def scan(data, n):
     """Letters of the runs, their window codes and the starts of long runs."""
-    full = CHUNK + AHEAD + 2
-    k01 = lanes(1, full)
-    k7f = k01 * 127
-    k80 = k01 << 7
-    inner_full = lanes(255, CHUNK + 1) ^ 255
+    # every buffer is one lookback lane, CHUNK letters and AHEAD lanes of
+    # lookahead (zero padded past the end); x << 8 adds a lane for the end
+    size = CHUNK + AHEAD + 1
+    m = size + 1
+    k01 = lanes(1, m)
+    k7 = k01 * 127
+    k8 = k01 << 7
     letters = []
     codes = []
     longs = []
     for a in range(0, n, CHUNK):
-        b = min(a + CHUNK, n)
-        off = 1 if a else 0
-        buf = data[a - off : min(b + AHEAD, n)]
-        m = len(buf) + 1
-        if m == full:
-            k7, k8, inner = k7f, k80, inner_full
-        else:
-            k7 = lanes(127, m)
-            k8 = lanes(128, m)
-            inner = lanes(255, b - a + off) ^ (255 if off else 0)
-        x = FROM(buf, "little")
+        end = min(a + CHUNK + AHEAD, n)
+        buf = data[a - 1 : end] if a else b"\0" + data[:end]
+        x = FROM(buf.ljust(size, b"\0"), "little")
         flags = ((x ^ (x << 8)) + k7) & k8
+        f7 = flags >> 7
         # bit j-1 of lane i is set when a run starts j lanes after i
-        win = ((flags >> 7) * MUL) >> 56
+        win = (f7 * MUL) >> 56
         zero = ((win + k7) & k8) ^ k8
-        keep = (flags | (flags - (flags >> 7))) & inner
+        keep = flags | (flags - f7)
         code = (win | zero | ((win >> 56) & (zero - (zero >> 7)))) & keep
-        code_bytes = code.to_bytes(m, "little")
+        stop = 1 + min(CHUNK, n - a)
+        code_bytes = code.to_bytes(m, "little")[1:stop]
         codes.append(code_bytes.translate(None, b"\0"))
-        letters.append((x & keep).to_bytes(m, "little").translate(None, b"\0"))
+        letters.append((x & keep).to_bytes(m, "little")[1:stop].translate(None, b"\0"))
         i = code_bytes.find(b"\x80")
         while i >= 0:
-            longs.append(a - off + i)
+            longs.append(a + i)
             i = code_bytes.find(b"\x80", i + 1)
     return b"".join(letters), b"".join(codes), longs
 

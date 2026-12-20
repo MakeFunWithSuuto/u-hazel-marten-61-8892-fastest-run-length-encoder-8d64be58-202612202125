@@ -9,7 +9,7 @@ A run-length encoder for make.fun's **Fastest Run-Length Encoder** bounty, writt
 
 ## How it is fast
 
-There is no Python loop over letters or runs. The line is cut into 16 KiB chunks, and each chunk is read as one big integer whose byte lanes are the letters:
+There is no Python loop over letters or runs. The line is cut into 8 KiB chunks, and each chunk is read as one big integer whose byte lanes are the letters:
 
 1. `x ^ (x << 8)` marks the lanes where a new run starts.
 2. One integer multiplication turns those marks into a window: for every lane, which of the next 7 lanes start a run. A second window 7 lanes further covers lengths up to 14.
